@@ -3834,7 +3834,8 @@ function toTrafficTotals(row) {
     guideViews: Number(source.guide_views) || 0,
     visits: Number(source.visits) || 0,
     clicks: Number(source.clicks) || 0,
-    casesStarted: Number(source.cases_started) || 0
+    casesStarted: Number(source.cases_started) || 0,
+    freeQuestions: Number(source.free_questions) || 0
   };
 }
 
@@ -3888,7 +3889,8 @@ async function getTrafficReport(options = {}) {
                where event_type in ('page_view', 'article_view') and source_category <> 'internal'
              )::int as visits,
              count(*) filter (where event_type = 'cta_click')::int as clicks,
-             count(*) filter (where event_type = 'intake_submitted')::int as cases_started
+             count(*) filter (where event_type = 'intake_submitted')::int as cases_started,
+             count(*) filter (where event_type = 'enquiry_submitted')::int as free_questions
       from scoped
       group by period
     `, [days]),

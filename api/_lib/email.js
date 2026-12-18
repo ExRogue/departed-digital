@@ -51,7 +51,7 @@ function getEmailHealth() {
   };
 }
 
-async function sendEmail({ to, subject, html, text }) {
+async function sendEmail({ to, subject, html, text, replyTo }) {
   const settings = getEmailSettings();
 
   if (!settings.enabled) {
@@ -82,8 +82,10 @@ async function sendEmail({ to, subject, html, text }) {
     text: String(text || '')
   };
 
-  if (settings.replyTo) {
-    payload.reply_to = settings.replyTo;
+  const replyAddress = normalizeEmail(replyTo) || settings.replyTo;
+
+  if (replyAddress) {
+    payload.reply_to = replyAddress;
   }
 
   const response = await fetch(RESEND_API_URL, {
@@ -472,11 +474,103 @@ async function sendCompletionFollowUpEmail(caseRecord) {
   });
 }
 
+// A free question from the "Ask us first" form on the guides. The team gets
+// it with the family's address as reply-to, so answering is one press of
+// Reply. It goes to the operations alert address, which is watched more
+// closely than the shared inbox.
+// The family gets a copy of what they wrote, which also confirms the address
+// works. Throws if the team email cannot be sent, so the form can fall back
+// to showing the email address.
+async function sendFreeCheckEmails(enquiry) {
+  const settings = getEmailSettings();
+  const teamAddress = settings.operationsAlertEmail || settings.replyTo || 'hello@departed.digital';
+  const platform = enquiry.platform || 'an account';
+  const firstName = String(enquiry.name || '').trim().split(/\s+/)[0] || 'there';
+  const pageUrl = enquiry.page ? `${settings.baseUrl}${enquiry.page}` : '';
+  const details = [
+    ['From', `${enquiry.name} <${enquiry.email}>`],
+    ['Account', enquiry.platform || 'Not given'],
+    ['Country', enquiry.country || 'Unknown'],
+    ['Sent from', pageUrl || 'Unknown page'],
+    ['Pressed', enquiry.source || 'Unknown']
+  ];
+
+  const team = await sendEmail({
+    to: teamAddress,
+    replyTo: enquiry.email,
+    subject: `Free question: ${platform} · ${enquiry.name}`.slice(0, 200),
+    text: [
+      `${enquiry.name} asked a free question about ${platform}. Reply to this email to answer them directly.`,
+      '',
+      enquiry.message,
+      '',
+      ...details.map(([label, value]) => `${label}: ${value}`),
+      '',
+      'We promised a reply within one working day.'
+    ].join('\n'),
+    html: buildShell(
+      `Free question: ${platform}`,
+      `${enquiry.name} asked through the "Ask us first" form. Press Reply to answer them directly.`,
+      [
+        `<blockquote style="margin:0 0 18px;padding:14px 18px;background:#f9f6f0;border-left:4px solid #c9a84c;border-radius:8px;">${paragraphize(enquiry.message)}</blockquote>`,
+        '<table style="border-collapse:collapse;font-size:15px;">',
+        details.map(([label, value]) => `<tr><td style="padding:3px 14px 3px 0;color:#6b7a8d;">${escapeHtml(label)}</td><td style="padding:3px 0;">${escapeHtml(value)}</td></tr>`).join(''),
+        '</table>'
+      ].join(''),
+      'The form promised a reply within one working day.'
+    )
+  });
+
+  if (!team.ok) {
+    throw new Error(team.reason || 'Team email was not sent.');
+  }
+
+  let family = { ok: false, skipped: true };
+
+  try {
+    family = await sendEmail({
+      to: enquiry.email,
+      subject: `We have your question about ${platform}`.slice(0, 200),
+      text: [
+        `Hello ${firstName},`,
+        '',
+        'Thank you for writing to us. A real person will reply to this address, usually within one working day.',
+        '',
+        'This is what you sent:',
+        '',
+        enquiry.message,
+        '',
+        'If you think of anything else, just reply to this email.',
+        '',
+        'Departed Digital'
+      ].join('\n'),
+      html: buildShell(
+        'We have your question.',
+        'A real person will reply to this address, usually within one working day.',
+        [
+          `<p>Hello ${escapeHtml(firstName)},</p>`,
+          `<p>Thank you for writing to us about ${escapeHtml(platform)}. This is what you sent:</p>`,
+          `<blockquote style="margin:0 0 18px;padding:14px 18px;background:#f9f6f0;border-left:4px solid #c9a84c;border-radius:8px;">${paragraphize(enquiry.message)}</blockquote>`,
+          '<p>There is no charge for this and nothing to sign up to. If you think of anything else, just reply to this email.</p>'
+        ].join(''),
+        'Please do not send passwords. If we need documents later, we will explain how to send them safely.'
+      )
+    });
+  } catch (error) {
+    // The team already has the question; a failed copy to the family is not
+    // worth failing the request over.
+    family = { ok: false, reason: error.message };
+  }
+
+  return { team, family };
+}
+
 module.exports = {
   getEmailHealth,
   getEmailSettings,
   sendCaseCreatedEmails,
   sendCompletionFollowUpEmail,
+  sendFreeCheckEmails,
   sendDocumentReminderEmail,
   sendDocumentsUploadedEmails,
   sendManualCaseEmail,
