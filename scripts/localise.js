@@ -71,6 +71,28 @@
     }
   }
 
+  var GBP_PRICES = ['149', '249', '399'];
+  var TEXT_PRICE = /£\s?(149|249|399)\b/g;
+  var SKIP_TAGS = { SCRIPT: true, STYLE: true, NOSCRIPT: true, TEXTAREA: true, TEMPLATE: true };
+
+  function replaceTextPrices(pack) {
+    if (!document.body || !document.createTreeWalker) return;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        var parent = node.parentNode;
+        if (!parent || SKIP_TAGS[parent.nodeName]) return NodeFilter.FILTER_REJECT;
+        return node.nodeValue.indexOf('£') === -1 ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(function (node) {
+      node.nodeValue = node.nodeValue.replace(TEXT_PRICE, function (match, amount) {
+        return pack.symbol + pack.prices[GBP_PRICES.indexOf(amount)];
+      });
+    });
+  }
+
   function apply(pack) {
     // Hero badge and any generic "UK families" wording marker
     document.querySelectorAll('.hero-badge').forEach(function (el) {
@@ -98,6 +120,13 @@
         setPrice(pickerPrices[1], pack.symbol, pack.prices[1]);
         setPrice(pickerPrices[2], pack.symbol, pack.prices[2]);
       }
+    }
+
+    // Prices written into the text of guides and other pages ("from £149",
+    // "Essential £149 for up to two accounts"). Visible text only: meta tags
+    // and structured data stay as authored for search engines.
+    if (pack.symbol && pack.prices) {
+      replaceTextPrices(pack);
     }
 
     // Stats band: swap the UK figure for the local one
